@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: web-html-config
+data:
+  index.html: |
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <title>Kubernetes Lab</title>
+        <style>
+          body { font-family: sans-serif; background-color: #0f172a; color: #38bdf8; text-align: center; padding-top: 100px; }
+          h1 { font-size: 48px; }
+          p { font-size: 20px; color: #94a3b8; }
+        </style>
+      </head>
+      <body>
+        <h1>Hello from Kubernetes!</h1>
+        <p>This page was injected via a ConfigMap without rebuilding the Docker image.</p>
+      </body>
+    </html>
