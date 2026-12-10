@@ -16,7 +16,7 @@ pipeline {
 
         stage('Build') {
             steps {
-                sh `docker build -t express-web .`
+                sh 'docker build -t express-web .'
             }
         }
 
