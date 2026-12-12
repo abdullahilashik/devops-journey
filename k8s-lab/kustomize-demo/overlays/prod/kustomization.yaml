@@ -1,0 +1,24 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: prod
+
+resources:
+- ../../base
+
+replicas:
+- name: web
+  count: 5
+
+images:
+- name: nginx
+  newTag: 1.27-alpine
+
+patches:
+- path: resources-patch.yaml
+
+configMapGenerator:
+- name: web-html
+  behavior: replace
+  literals:
+  - index.html=<h1>PRODUCTION environment</h1>

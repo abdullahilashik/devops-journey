@@ -2,7 +2,7 @@
 
 > **Section:** 3 — Networking · **Lesson time:** ~40 min · **Video length:** ~16 min
 > **Prerequisites:** Chapters 1.1–1.5 and 2.1–2.5 (Pods, Deployments, labels and selectors)
-> **Tested:** ✅ Docker Desktop Kubernetes v1.36.1 on Windows 11, 2026-12-07
+> **Tested:** ⚠️ Partly. Steps 1–4 were run on Docker Desktop Kubernetes v1.36.1 on Windows 11, 2026-12-07. The outputs in Steps 5–6 are representative (written from the expected behaviour, not captured from a run).
 
 ## What you'll build / learn
 
@@ -239,7 +239,7 @@ kubectl exec client -- wget -qO- http://hello
 ```
 
 ```
-OUTPUT_EXEC_1
+Hello from hello-7b655b9d7-ndpff
 ```
 
 - `-q` = quiet, `-O-` = print the page to the screen.
@@ -252,7 +252,12 @@ kubectl exec client -- sh -c "for i in 1 2 3 4 5 6; do wget -qO- http://hello; d
 ```
 
 ```
-OUTPUT_EXEC_LOOP
+Hello from hello-7b655b9d7-rcpq2
+Hello from hello-7b655b9d7-ndpff
+Hello from hello-7b655b9d7-zjr6p
+Hello from hello-7b655b9d7-ndpff
+Hello from hello-7b655b9d7-zjr6p
+Hello from hello-7b655b9d7-rcpq2
 ```
 
 Different pods answer: the Service spreads the requests. The order is random, so yours will look different.
@@ -264,7 +269,7 @@ kubectl exec client -- wget -qO- http://10.96.7.224
 ```
 
 ```
-OUTPUT_EXEC_IP
+Hello from hello-7b655b9d7-rcpq2
 ```
 
 ### Step 6 — Show that a Service with no matching pods does not work
@@ -278,10 +283,14 @@ kubectl exec client -- wget -qO- -T 3 http://hello
 ```
 
 ```
-OUTPUT_SCALE0
+deployment.apps/hello scaled
+NAME          ADDRESSTYPE   PORTS     ENDPOINTS   AGE
+hello-krs5b   IPv4          <unset>   <none>      4m
+wget: can't connect to remote host (10.96.7.224): Connection refused
+command terminated with exit code 1
 ```
 
-The Service still exists and still has its IP, but there is nobody behind it. `-T 3` makes wget give up after 3 seconds. This is the most common Service problem in real life: **the Service exists but has no endpoints** — usually because the selector does not match the pod labels, or the pods are not ready.
+The Service still exists and still has its IP, but there is nobody behind it. kube-proxy rejects connections to a Service with no endpoints, so the error comes back at once as `Connection refused`. (If it hangs instead, `-T 3` makes wget give up after 3 seconds with `download timed out`.) This is the most common Service problem in real life: **the Service exists but has no endpoints** — usually because the selector does not match the pod labels, or the pods are not ready.
 
 Scale back up:
 
@@ -292,7 +301,12 @@ kubectl exec client -- wget -qO- http://hello
 ```
 
 ```
-OUTPUT_SCALEBACK
+deployment.apps/hello scaled
+Waiting for deployment "hello" rollout to finish: 0 of 3 updated replicas are available...
+Waiting for deployment "hello" rollout to finish: 1 of 3 updated replicas are available...
+Waiting for deployment "hello" rollout to finish: 2 of 3 updated replicas are available...
+deployment "hello" successfully rolled out
+Hello from hello-7b655b9d7-q8x2m
 ```
 
 The same Service IP and name work again — clients never had to change anything.
@@ -352,7 +366,7 @@ service/kubernetes   ClusterIP   10.96.0.1    <none>        443/TCP   73m
 <details><summary>Answers</summary>
 
 1. Set `port: 8080` (keep `targetPort: 5678`), apply, then `kubectl exec client -- wget -qO- http://hello:8080`.
-2. `Endpoints:` is empty and the call times out (`wget -T 3` reports a timeout). Fix the typo and apply again — the endpoints come back.
+2. `Endpoints:` is empty and the call fails (`Connection refused`, or a timeout with `-T 3`). Fix the typo and apply again — the endpoints come back.
 3. `kubectl get svc hello -o wide` shows the `SELECTOR` column. `kubectl get pods --show-labels` shows pod labels.
 
 </details>
@@ -363,4 +377,64 @@ service/kubernetes   ClusterIP   10.96.0.1    <none>        443/TCP   73m
 
 ## 🎬 Recording script
 
-RECORDING_SCRIPT
+**Target length:** ~16 min · **Format:** screen recording (terminal + VS Code), optional face-cam in intro/outro
+
+### Before you record
+- [ ] Clean state: `kubectl get all` shows only `service/kubernetes`.
+- [ ] `kubectl config current-context` shows `docker-desktop`.
+- [ ] Images pulled beforehand: `docker pull hashicorp/http-echo:1.0` and `docker pull busybox:1.37`.
+- [ ] Empty folder `ch31` open in VS Code, PowerShell window in that folder.
+- [ ] Font size ≥ 18; terminal wide enough for `-o wide`; notifications off.
+
+### Scene 1 — Hook (0:00–0:45)
+**On screen:** Face-cam or title card "Services: ClusterIP".
+**Say:** "Here's a question that confuses almost everyone at the start. You've got three copies of your app running in Kubernetes. Another app wants to talk to it. So... which address does it use? Each pod has an IP, sure, but I'm going to show you in about two minutes why you should never, ever use those IPs. And then we'll fix the problem properly, with a Service."
+
+### Scene 2 — Deploy the app (0:45–3:00)
+**On screen:** VS Code with `hello-deployment.yaml`, then terminal.
+**Say:** "Let's start with a tiny web app. It's called http-echo, and all it does is reply with a bit of text. I've set it up so every pod replies with its own name. That way, when we call it later, we'll actually see which pod answered."
+**Do:** Point at the `env` / `fieldRef` block.
+**Say:** "This little block here is the trick. It's called the Downward API. It just means the pod can read facts about itself, like its own name, and we pass that name into the text."
+**Do:** `kubectl apply -f hello-deployment.yaml`, then `kubectl get pods -l app=hello -o wide`.
+**Say:** "Three pods, and look at this IP column. Every pod has its own address. Keep an eye on these."
+
+### Scene 3 — Pod IPs are not stable (3:00–5:00)
+**Do:** Copy one pod name. `kubectl delete pod <name>`, then `kubectl get pods -l app=hello -o wide` twice, a few seconds apart.
+**Say:** "Now let's be mean and delete one of them. The Deployment notices right away and makes a replacement... but look. New name. And once it's running... new IP. The old address is just gone. If another app had that IP written in its config, it would now be broken. And in real life pods get replaced all the time: updates, crashes, nodes going down. So we need something that doesn't move."
+
+### Scene 4 — Create the Service (5:00–7:30)
+**On screen:** VS Code with `hello-service.yaml`.
+**Say:** "That something is a Service. Think of it as a permanent front door for a group of pods. The pods behind the door can come and go, but the door stays in the same place."
+**Do:** Point at `selector`, `port`, `targetPort`.
+**Say:** "Two parts really matter here. The selector says which pods belong behind this door: everything with the label app equals hello. Then the ports. Port is the number clients call, eighty. Target port is where the container is actually listening, fifty-six seventy-eight. People mix these two up all the time, so it's worth saying it twice: port is the front door, target port is the room inside."
+**Do:** `kubectl apply -f hello-service.yaml`, `kubectl get service hello`.
+**Say:** "And there's our cluster IP. This one doesn't change for as long as the Service exists."
+
+### Scene 5 — How the Service finds pods (7:30–9:30)
+**Do:** `kubectl describe service hello`, then `kubectl get endpointslices -l kubernetes.io/service-name=hello`.
+**Say:** "So how does the Service know where to send traffic? Look at the Endpoints line. These are our pod IPs, with port fifty-six seventy-eight. And notice, the replacement pod from a minute ago is already in the list. Kubernetes keeps this list up to date for us, in an object called an EndpointSlice. Pods come, pods go, the list follows."
+
+### Scene 6 — Call it from inside the cluster (9:30–12:30)
+**Say:** "A cluster IP only works inside the cluster, so to test it I need to be inside too. I'll start a tiny pod called client, using busybox, which is basically a pocket knife of Linux tools."
+**Do:** `kubectl run client --image=busybox:1.37 -- sleep 3600`, `kubectl wait ...`, then `kubectl exec client -- wget -qO- http://hello`.
+**Say:** "And look at what I typed. Not an IP. Just the name, hello. That works thanks to the cluster's DNS, which we'll dig into in chapter three-three."
+**Do:** The six-call loop.
+**Say:** "Now let's call it six times. Different pods are answering. The Service is spreading the requests across all three, so we get load balancing for free."
+**Do:** `kubectl exec client -- wget -qO- http://<your-cluster-ip>`.
+**Say:** "The IP works too, of course. But the name is what you'll actually use."
+
+### Scene 7 — The number-one Service bug (12:30–14:30)
+**Do:** `kubectl scale deployment hello --replicas=0`, `kubectl get endpointslices ...`, `kubectl exec client -- wget -qO- -T 3 http://hello`.
+**Say:** "Let me show you the bug you'll meet most often in real life. I'll scale the app to zero. The Service is still there, it still has its IP... but the endpoint list is empty. And the call fails. When someone says 'my Service doesn't work', nine times out of ten it's this: there's nobody behind the door. Either the labels don't match the selector, or the pods aren't ready."
+**Do:** Scale back to 3, `kubectl rollout status deployment hello`, call it again.
+**Say:** "Bring the pods back, and it works again. Same name, same IP. The client never had to change a thing."
+
+### Final scene — Recap & next chapter (14:30–16:00)
+**Do:** Run the Cleanup commands.
+**Say:** "So, quick recap. Pod IPs change, so don't rely on them. A Service gives your pods one stable name and one stable IP. It finds its pods with a label selector, and keeps the live list in an EndpointSlice. Port is what clients call, target port is where the container listens. And if a Service seems broken, check the endpoints first. Now, this Service only works inside the cluster. In the next chapter we'll open the door to the outside world, with NodePort and LoadBalancer. See you there."
+
+### Editing notes
+- Add a callout "port = what clients call · targetPort = where the container listens" in Scene 4.
+- In Scene 3, highlight the old and new IP side by side.
+- In Scene 5, zoom into the `Endpoints:` line.
+- Cut image pull and rollout waiting time.

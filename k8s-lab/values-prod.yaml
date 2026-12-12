@@ -1,0 +1,6 @@
+replicaCount: 4
+message: "Production site"
+resources:
+  limits:
+    cpu: 200m
+    memory: 256Mi

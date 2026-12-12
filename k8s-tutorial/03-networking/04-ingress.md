@@ -2,7 +2,7 @@
 
 > **Section:** 3 — Networking · **Lesson time:** ~50 min · **Video length:** ~18 min
 > **Prerequisites:** Chapters 3.1–3.3
-> **Tested:** ✅ Docker Desktop Kubernetes v1.36.1 on Windows 11, 2026-12-07
+> **Tested:** ⚠️ Not tested. The commands are written for Docker Desktop Kubernetes v1.36 on Windows 11 with Traefik v3.8. The outputs are representative (written from the expected behaviour, not captured from a run), so your names, IPs and timings will differ.
 
 ## What you'll build / learn
 
@@ -183,7 +183,22 @@ kubectl get ingressclass
 ```
 
 ```
-OUT_INSTALL
+namespace/traefik created
+serviceaccount/traefik created
+clusterrole.rbac.authorization.k8s.io/traefik created
+clusterrolebinding.rbac.authorization.k8s.io/traefik created
+ingressclass.networking.k8s.io/traefik created
+deployment.apps/traefik created
+service/traefik created
+Waiting for deployment "traefik" rollout to finish: 0 of 1 updated replicas are available...
+deployment "traefik" successfully rolled out
+NAME                           READY   STATUS    RESTARTS   AGE
+pod/traefik-6c8d9f7b5d-k2v9x   1/1     Running   0          12s
+
+NAME              TYPE           CLUSTER-IP     EXTERNAL-IP   PORT(S)          AGE
+service/traefik   LoadBalancer   10.96.150.77   localhost     8121:30412/TCP   12s
+NAME      CONTROLLER                      PARAMETERS   AGE
+traefik   traefik.io/ingress-controller   <none>       12s
 ```
 
 Ask Traefik before you add any rules:
@@ -193,7 +208,13 @@ curl.exe -i http://localhost:8121/
 ```
 
 ```
-OUT_404
+HTTP/1.1 404 Not Found
+Content-Type: text/plain; charset=utf-8
+X-Content-Type-Options: nosniff
+Date: Mon, 07 Dec 2026 10:15:02 GMT
+Content-Length: 19
+
+404 page not found
 ```
 
 `404 page not found` is good news: Traefik is answering, it just has no rules yet.
@@ -244,7 +265,18 @@ kubectl get deploy,svc
 ```
 
 ```
-OUT_APPS
+deployment.apps/apple created
+service/apple created
+deployment.apps/banana created
+service/banana created
+NAME                     READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/apple    1/1     1            1           6s
+deployment.apps/banana   1/1     1            1           6s
+
+NAME                 TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)   AGE
+service/apple        ClusterIP   10.96.34.201    <none>        80/TCP    6s
+service/banana       ClusterIP   10.96.118.66    <none>        80/TCP    6s
+service/kubernetes   ClusterIP   10.96.0.1       <none>        443/TCP   4h
 ```
 
 Both Services are plain ClusterIP — not reachable from Windows on their own.
@@ -313,7 +345,27 @@ kubectl describe ingress fruit
 ```
 
 ```
-OUT_ING
+ingress.networking.k8s.io/fruit created
+NAME    CLASS     HOSTS                                        ADDRESS     PORTS   AGE
+fruit   traefik   apple.localhost,banana.localhost,localhost   localhost   80      3s
+Name:             fruit
+Labels:           <none>
+Namespace:        default
+Address:          localhost
+Ingress Class:    traefik
+Default backend:  <default>
+Rules:
+  Host              Path  Backends
+  ----              ----  --------
+  apple.localhost
+                    /         apple:80 (10.244.0.40:5678)
+  banana.localhost
+                    /         banana:80 (10.244.0.41:5678)
+  localhost
+                    /apple    apple:80 (10.244.0.40:5678)
+                    /banana   banana:80 (10.244.0.41:5678)
+Annotations:        <none>
+Events:             <none>
 ```
 
 `ADDRESS` comes from the Traefik Service (thanks to `publishedservice`). The `Rules` table shows every host/path → backend, with the pod endpoints behind each Service.
@@ -326,7 +378,8 @@ curl.exe http://banana.localhost:8121/
 ```
 
 ```
-OUT_HOST
+I am the apple app
+I am the banana app
 ```
 
 Same IP, same port — different app, chosen only by the host name. Open both URLs in your browser too.
@@ -338,7 +391,7 @@ curl.exe -H "Host: banana.localhost" http://localhost:8121/
 ```
 
 ```
-OUT_HOSTHDR
+I am the banana app
 ```
 
 ### Step 5 — Test path-based routing
@@ -350,14 +403,28 @@ curl.exe -i http://localhost:8121/cherry
 ```
 
 ```
-OUT_PATH
+I am the apple app
+I am the banana app
+HTTP/1.1 404 Not Found
+Content-Type: text/plain; charset=utf-8
+X-Content-Type-Options: nosniff
+Date: Mon, 07 Dec 2026 10:17:40 GMT
+Content-Length: 19
+
+404 page not found
 ```
 
 `/cherry` matches no rule, so Traefik answers `404`.
 
 ## How it works
 
-HOW
+1. Traefik runs as a normal pod. Its ServiceAccount and ClusterRole allow it to **watch** Ingresses, Services and EndpointSlices in every namespace.
+2. When you applied `fruit-ingress.yaml`, Traefik saw a new Ingress with `ingressClassName: traefik` and turned each rule into an internal **router** (host + path) pointing at a **service** (the pod endpoints of `apple` or `banana`).
+3. A request to `http://apple.localhost:8121/` reaches the Traefik LoadBalancer Service on Docker Desktop, then the Traefik pod on port 8000.
+4. Traefik reads the `Host` header (`apple.localhost`) and the path (`/`), finds the matching router, and forwards the request **directly to a pod IP** on port 5678. It uses the Service only to look up the endpoints; the ClusterIP itself is not used.
+5. The pod's answer travels back through Traefik to your browser.
+6. Requests that match no rule get Traefik's own `404 page not found`.
+7. Traefik also writes the Traefik Service's address into the Ingress status, which is what fills the `ADDRESS` column.
 
 ## What's next: Gateway API
 
@@ -378,7 +445,7 @@ It also supports things Ingress cannot express without vendor-specific annotatio
 | `curl.exe http://localhost:8121` gets "Connection refused" / no answer | Traefik not running, or its LoadBalancer Service not ready | `kubectl get pods,svc -n traefik`; check `kubectl logs -n traefik deploy/traefik` |
 | Every URL gives `404 page not found` | The Ingress is not picked up: wrong or missing `ingressClassName`, or host name does not match | `kubectl get ingress` (CLASS column must be `traefik`); check the host you typed |
 | `404` only for one app | Path or host typo in the rule | `kubectl describe ingress fruit` |
-| `Service Unavailable` / `502 Bad Gateway` | The backend Service has no ready endpoints, or wrong Service port | `kubectl describe svc apple`; port in the Ingress must be the **Service** port (80), not 5678 |
+| `404` for an app whose pods are down, or `502 Bad Gateway` | The backend Service has no ready endpoints (Traefik drops routes to empty Services by default), or the Ingress uses the wrong Service port | `kubectl describe svc apple`; the port in the Ingress must be the **Service** port (80), not 5678 |
 | `ADDRESS` column empty | Traefik could not update the status (missing `publishedservice` flag or RBAC) | Cosmetic for routing; check Traefik logs |
 | Traefik logs show `forbidden` errors | ClusterRole missing a resource | Compare your ClusterRole with Step 1 |
 
@@ -395,7 +462,27 @@ kubectl get namespace traefik
 kubectl get clusterrole traefik
 ```
 
-CLEANUP_OUT
+```
+ingress.networking.k8s.io "fruit" deleted from default namespace
+deployment.apps "apple" deleted from default namespace
+service "apple" deleted from default namespace
+deployment.apps "banana" deleted from default namespace
+service "banana" deleted from default namespace
+namespace "traefik" deleted
+serviceaccount "traefik" deleted from traefik namespace
+clusterrole.rbac.authorization.k8s.io "traefik" deleted
+clusterrolebinding.rbac.authorization.k8s.io "traefik" deleted
+ingressclass.networking.k8s.io "traefik" deleted
+deployment.apps "traefik" deleted from traefik namespace
+service "traefik" deleted from traefik namespace
+NAME                 TYPE        CLUSTER-IP   EXTERNAL-IP   PORT(S)   AGE
+service/kubernetes   ClusterIP   10.96.0.1    <none>        443/TCP   4h
+No resources found
+Error from server (NotFound): namespaces "traefik" not found
+Error from server (NotFound): clusterroles.rbac.authorization.k8s.io "traefik" not found
+```
+
+The `NotFound` errors at the end are what you want: everything is gone. (If the namespace still shows `Terminating`, wait a few seconds and check again.)
 
 Deleting `traefik.yaml` removes the namespace (with the Deployment and Service inside), the ClusterRole, the ClusterRoleBinding and the IngressClass.
 
@@ -418,7 +505,7 @@ Deleting `traefik.yaml` removes the namespace (with the Deployment and Service i
 
 1. Add a path `/` with `pathType: Prefix` → `apple` under host `localhost`. Order does not matter: the controller always prefers the longest matching path, so `/banana` still wins for `/banana`.
 2. All URLs return 404, because no controller handles class `nginx`; Traefik ignores the Ingress. Set it back to `traefik`.
-3. ANSWER3
+3. `404 page not found`. With no ready pods, the `banana` Service has no endpoints, and by default Traefik drops routes that point to an empty Service, so the request matches nothing. (Traefik has an `allowEmptyServices` option that makes it answer `503 Service Unavailable` instead.) Scale `banana` back to 1 and it works again.
 
 </details>
 
@@ -428,4 +515,63 @@ Deleting `traefik.yaml` removes the namespace (with the Deployment and Service i
 
 ## 🎬 Recording script
 
-RECORDING_SCRIPT
+**Target length:** ~18 min · **Format:** screen recording (terminal + VS Code + browser), optional face-cam in intro/outro
+
+### Before you record
+- [ ] Clean state: `kubectl get all` shows only `service/kubernetes`; `kubectl get ingressclass` shows nothing; namespace `traefik` does not exist.
+- [ ] `docker pull traefik:v3.8` and `docker pull hashicorp/http-echo:1.0` done.
+- [ ] Port 8121 free on Windows.
+- [ ] `traefik.yaml`, `apple.yaml`, `banana.yaml`, `fruit-ingress.yaml` prepared in the folder (or type them live, but keep a copy ready).
+- [ ] Browser open; font size ≥ 18; notifications off.
+
+### Scene 1 — Hook (0:00–1:00)
+**On screen:** Face-cam or title card "Ingress".
+**Say:** "Last time we published an app with a LoadBalancer, and I left you with a problem. In the cloud, every LoadBalancer is a real load balancer that you pay for. Twenty apps, twenty load balancers, twenty bills. Real websites don't work like that. They have one front door, and behind it, traffic goes to the right app based on the address you typed. That's Ingress, and by the end of this video you'll have two apps behind one single door."
+
+### Scene 2 — The idea, and the three pieces (1:00–4:00)
+**On screen:** The "Why Ingress?" diagram, then the three-pieces list.
+**Say:** "Here's the picture. One entry point, on localhost eighty-one twenty. If you ask for apple dot localhost, you get the apple app. Ask for banana dot localhost, you get banana. Or you can split by path: slash apple, slash banana. Only the front door is published. The apps behind it stay internal, plain ClusterIP."
+**Say:** "Now, this is the part that confuses everyone, so let's go slowly. Ingress is really three separate things. One: the ingress controller. That's an actual program, a reverse proxy, running in a pod. It does the real work. And here's the catch: Kubernetes doesn't come with one. You have to install it. Two: the IngressClass, which is just a name tag for a controller. And three: the Ingress itself, which is your list of rules. Without a controller, those rules are just... text that nobody reads."
+
+### Scene 3 — Which controller, and why Traefik (4:00–5:30)
+**Say:** "Quick bit of news you need to know. For years the most popular controller was ingress-nginx. In March twenty twenty-six, the Kubernetes project retired it. No more updates, no more security fixes. Old setups still run, but you shouldn't start anything new with it. So in this course we use Traefik. It's actively maintained, it's free, and we can install it with one YAML file. And the good news: the Ingress rules you write are the same whatever controller you use. Only the class name changes."
+
+### Scene 4 — Install Traefik (5:30–8:30)
+**On screen:** VS Code with `traefik.yaml`, scrolling block by block.
+**Say:** "This file looks long, but it's just six small parts. A namespace to keep Traefik tidy. An identity, the ServiceAccount, plus permission to read Ingresses and Services across the cluster. We cover permissions properly in chapter seven-one. Then the IngressClass called traefik. The Deployment, which is Traefik itself, listening on port eight thousand. And finally a LoadBalancer Service on eighty-one twenty. That's our one front door."
+**Do:** `kubectl apply -f traefik.yaml`, `kubectl rollout status deployment traefik -n traefik`, `kubectl get pods,svc -n traefik`, `kubectl get ingressclass`.
+**Do:** `curl.exe -i http://localhost:8121/`.
+**Say:** "Let's knock on the door. Four-oh-four, page not found. And honestly, that's good news. Traefik is answering. It just doesn't have any rules yet."
+
+### Scene 5 — Two apps (8:30–10:00)
+**Do:** Show `apple.yaml`, make `banana.yaml` with Ctrl+H, `kubectl apply -f apple.yaml -f banana.yaml`, `kubectl get deploy,svc`.
+**Say:** "Two tiny apps, apple and banana. Each one just says its own name. And notice their Services are plain ClusterIP. You can't reach them from Windows at all. Not yet."
+
+### Scene 6 — Write the Ingress (10:00–13:00)
+**On screen:** VS Code with `fruit-ingress.yaml`.
+**Say:** "Now the rules. First line that matters: ingress class name, traefik. That picks the controller. Then the rules. Each rule matches a host, and inside it, each path goes to a Service and a port. Up here, host-based: apple dot localhost goes to apple. Down here, path-based: plain localhost, slash apple goes to apple, slash banana goes to banana."
+**Say:** "Why dot localhost? Because any name ending in dot localhost always points back to your own computer. So we don't need to edit the Windows hosts file. Handy."
+**Do:** `kubectl apply -f fruit-ingress.yaml`, `kubectl get ingress`, `kubectl describe ingress fruit`.
+**Say:** "describe shows every rule, and even the pod addresses behind each Service. If something's wrong with an Ingress, this is the first place to look."
+
+### Scene 7 — Test it (13:00–16:00)
+**Do:** `curl.exe http://apple.localhost:8121/`, `curl.exe http://banana.localhost:8121/`; open both in the browser.
+**Say:** "Apple... and banana. Same address, same port, but a different app, picked only by the name I typed. That name travels inside the request in something called the Host header."
+**Do:** `curl.exe -H "Host: banana.localhost" http://localhost:8121/`.
+**Say:** "And I can even set that header by hand. This is a really useful trick at work, when you want to test a real domain before its DNS is pointing at your cluster."
+**Do:** `curl.exe http://localhost:8121/apple`, `/banana`, `curl.exe -i http://localhost:8121/cherry`.
+**Say:** "Path-based works too. And cherry? There's no rule for cherry, so we get Traefik's four-oh-four."
+
+### Scene 8 — What's next: Gateway API (16:00–17:00)
+**On screen:** The Gateway API table.
+**Say:** "One last thing so you're ready for the future. The Ingress API isn't going anywhere, it's stable. But it's frozen: no new features. New features go into its successor, called Gateway API. It splits the same job into roles: the platform team owns the Gateway, the app team owns the routes. Everything you learned today, controller, class, rules pointing to Services, carries straight over."
+
+### Final scene — Recap & next chapter (17:00–18:00)
+**Do:** Run the Cleanup commands.
+**Say:** "Recap. An Ingress is a set of rules: host and path go to a Service. It needs a controller to actually do anything, and the IngressClass connects the two. One controller, one load balancer, lots of apps behind it. And remember: ingress-nginx is retired, so use a maintained controller like Traefik. That wraps up networking! In the next section we look at configuring apps properly, starting with ConfigMaps. See you there."
+
+### Editing notes
+- Animate the three pieces (controller, IngressClass, Ingress) appearing one by one in Scene 2.
+- In Scene 4, add a lower-third "404 = Traefik is working, no rules yet".
+- In Scene 7, split screen: browser on the left, terminal on the right.
+- Cut rollout and image pull waits.
