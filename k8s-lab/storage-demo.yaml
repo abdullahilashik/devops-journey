@@ -1,0 +1,26 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storage-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: storage-demo
+  template:
+    metadata:
+      labels:
+        app: storage-demo
+    spec:
+      containers:
+      - name: storage-container
+        image: alpine
+        # Keep the container running in an idle loop so we can interact with it
+        command: ["sh", "-c", "while true; do sleep 3600; done"]
+        volumeMounts:
+        - name: persistent-storage
+          mountPath: /app/data
+      volumes:
+      - name: persistent-storage
+        persistentVolumeClaim:
+          claimName: my-app-pvc

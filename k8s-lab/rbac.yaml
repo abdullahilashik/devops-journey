@@ -1,0 +1,32 @@
+# 1. THE IDENTITY (Who)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: app-deployer
+  namespace: default
+---
+# 2. THE PERMISSIONS (What)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: pod-reader
+  namespace: default
+rules:
+- apiGroups: [""]            # Core API group (where Pods live)
+  resources: ["pods", "pods/log"]
+  verbs: ["get", "list", "watch"]
+---
+# 3. THE GLUE (Attaching Who to What)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: read-pods-binding
+  namespace: default
+subjects:
+- kind: ServiceAccount
+  name: app-deployer
+  namespace: default
+roleRef:
+  kind: Role
+  name: pod-reader
+  apiGroup: rbac.authorization.k8s.io
